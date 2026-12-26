@@ -84,6 +84,29 @@ int main (int argc, char* argv[])
             std::cout << "wrote " << file.getFullPathName() << "\n";
     };
 
+    auto renderDryModel = [&] (int preset, const juce::String& tag)
+    {
+        proc.setCurrentProgram (preset);
+        setParam (proc, chug::Param::diMode, 1.0f);
+        setParam (proc, chug::Param::humanize, 0.0f);
+        setParam (proc, chug::Param::palmMute, 0.0f);
+        setParam (proc, chug::Param::velMode, 0.0f);
+        setParam (proc, chug::Param::autoChord, 0.0f);
+        proc.prepareToPlay (sr, 256);
+        for (int midi : { 40, 43, 45, 47, 48, 50, 52, 55 })
+        {
+            auto audio = renderNote (proc, midi, 110, 2.0, sr);
+            writeWav (outDir.getChildFile (tag + "-open-" + juce::String (midi) + ".wav"), audio, sr);
+        }
+        setParam (proc, chug::Param::palmMute, 0.88f);
+        proc.prepareToPlay (sr, 256);
+        for (int midi : { 40, 43, 45, 50 })
+        {
+            auto audio = renderNote (proc, midi, 96, 1.4, sr);
+            writeWav (outDir.getChildFile (tag + "-mute-" + juce::String (midi) + ".wav"), audio, sr);
+        }
+    };
+
     // Dry DI single notes for calibration against the reference recordings.
     proc.setCurrentProgram (5);
     setParam (proc, chug::Param::humanize, 0.0f);
@@ -102,6 +125,9 @@ int main (int argc, char* argv[])
         auto audio = renderNote (proc, midi, 90, 1.2, sr);
         writeWav (outDir.getChildFile ("di-mute-" + juce::String (midi) + ".wav"), audio, sr);
     }
+
+    renderDryModel (6, "chugginez300");
+    renderDryModel (7, "chugginez2820");
 
     renderNamed ("demo-modern-chug.wav", 1, 36, 118, 2.4);
     renderNamed ("demo-thrash.wav", 0, 40, 120, 2.2);

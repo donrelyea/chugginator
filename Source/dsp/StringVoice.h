@@ -73,10 +73,18 @@ private:
     std::array<float, kDispersionStages> dispZ {};
 
     float lossState = 0.0f;
+    float lossState2 = 0.0f;
     float lossCoeff = 0.2f;
     float loopGain = 0.999f;
     float loopGainTarget = 0.999f;
     float brightness = 0.5f;
+    float baseT60Low = 3.4f;
+    float baseT60High = 1.6f;
+    float openLossCoeff = 0.28f;
+    bool brightModel = false;
+    bool activePickup = true;
+    void applyMuteDamping (float amount) noexcept;
+    void retuneFundamental() noexcept;
 
     // Pickup comb with a short dispersive delay.
     std::vector<float> pickupDelay;
@@ -87,6 +95,7 @@ private:
     Biquad pickupResonance;
     Biquad pickupLowShelf;
     OnePole pickupAir;
+    Biquad muteTone;
     float pickupMix = 1.0f;
 
     // Excitation playback.
@@ -104,6 +113,7 @@ private:
     int midi = -1;
     int samplesSounding = 0;
     float twoStage = 0.0f;
+    float muteBlend = 0.0f;
     float freqHz = 82.41f;
     Rng rng;
 };

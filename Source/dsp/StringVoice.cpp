@@ -48,9 +48,11 @@ void StringVoice::reset()
     pickupApZ = 0;
     dispZ.fill (0.0f);
     lossState = 0;
+    lossState2 = 0;
     pickupResonance.reset();
     pickupLowShelf.reset();
     pickupAir.reset();
+    muteTone.reset();
     dcX = dcY = 0;
     energyState = 0;
     active = false;
@@ -60,6 +62,7 @@ void StringVoice::reset()
     midi = -1;
     samplesSounding = 0;
     twoStage = 0;
+    muteBlend = 0;
 }
 
 float StringVoice::readDelay (float delaySamplesIn) const noexcept
@@ -182,25 +185,26 @@ void StringVoice::configureLoop (const PluckParams& params)
     const float B = clamp (params.inharmonicityB, 0.0f, 0.0025f);
 
     // Frequency-dependent loss. Higher partials decay faster, matching steel strings.
-    const float mute = clamp (params.palmMute, 0.0f, 1.0f);
-    palmMute = mute;
-    const float t60Low = params.t60Low * (1.0f - 0.92f * mute) + 0.07f * mute;
-    const float t60High = params.t60High * (1.0f - 0.94f * mute) + 0.045f * mute;
+    brightModel = params.brightModel;
+    activePickup = params.activePickup;
+    baseT60Low = std::max (0.4f, params.t60Low);
+    baseT60High = std::max (0.2f, params.t60High);
+    palmMute = clamp (params.palmMute, 0.0f, 1.0f);
 
-    // Map T60 to a loop gain at the fundamental, then let the loss filter shorten the highs.
-    const float period = 1.0f / freqHz;
-    const float loopsPerT60 = std::max (1.0f, t60Low / period);
-    loopGainTarget = std::pow (10.0f, -3.0f / loopsPerT60); // -60 dB over t60Low
-    loopGain = loopGainTarget;
-
-    // Flatwound-dark reference still keeps partials 2-7 strong. The loop must stay
-    // bright enough for those partials; the pickup and pick comb do the darkening.
-    const float brightBias = params.brightModel ? 0.16f : 0.0f;
-    const float openBright = clamp (0.48f + brightBias + 0.34f * (freqHz / 500.0f), 0.42f, 0.96f);
-    brightness = openBright * (1.0f - 0.62f * mute) + 0.12f * mute;
-    const float highRatio = clamp (t60High / std::max (0.05f, t60Low), 0.18f, 1.0f);
-    lossCoeff = clamp (0.35f + 0.58f * brightness * (0.55f + 0.45f * highRatio), 0.22f, 0.97f);
+    // Thick PF300-style strings keep a dark loop on the low E, then open up on A and D
+    // so those strings keep the measured third-partial body. The RG2820 model stays brighter.
+    const float freqNorm = clamp ((freqHz - 80.0f) / 120.0f, 0.0f, 1.0f);
+    const float openBright = brightModel
+        ? clamp (0.34f + 0.46f * freqNorm, 0.30f, 0.92f)
+        : clamp (0.26f + 0.74f * freqNorm, 0.24f, 0.92f);
+    brightness = openBright;
+    const float highRatio = clamp (baseT60High / std::max (0.05f, baseT60Low), 0.18f, 1.0f);
+    openLossCoeff = brightModel
+        ? clamp (0.26f + 0.50f * brightness * (0.52f + 0.48f * highRatio), 0.22f, 0.92f)
+        : clamp (0.20f + 0.54f * brightness * (0.48f + 0.52f * highRatio), 0.17f, 0.88f);
+    applyMuteDamping (palmMute);
     lossState = 0.0f;
+    lossState2 = 0.0f;
 
     // Preliminary delay, then compensate filter delays at the fundamental.
     delaySamples = static_cast<float> (sr) / freqHz;
@@ -233,6 +237,7 @@ void StringVoice::configureLoop (const PluckParams& params)
     }
     delaySamples = bestDelay;
     apA = bestA;
+    retuneFundamental();
     // Fine adjustment of the allpass coefficient.
     for (int pass = 0; pass < 8; ++pass)
     {
@@ -256,20 +261,21 @@ void StringVoice::configureLoop (const PluckParams& params)
     pickupDelaySamples = clamp (2.0f * pickupPos * periodSamples, 1.5f, periodSamples * 0.45f);
     pickupApA = 0.0f;
 
-    // Bridge humbucker: mild resonance, then a dark top that matches the flatwound DI.
-    // Thick model follows the darker bridge-humbucker reference. Bright model keeps
-    // more upper partials, closer to a 25.5-inch bridge humbucker on roundwound strings.
-    const float modelLift = params.brightModel ? 900.0f : 0.0f;
-    const float resHz = (params.activePickup ? 1650.0f : 1450.0f) + modelLift + 3.2f * freqHz;
-    const float resQ = params.activePickup ? 0.85f : 1.05f;
-    pickupResonance.setLowpass (static_cast<float> (sr), clamp (resHz, 1400.0f, 4800.0f), resQ);
-    pickupLowShelf.setLowShelf (static_cast<float> (sr), params.activePickup ? 150.0f : 120.0f,
-                                params.brightModel ? 0.2f : (params.activePickup ? 1.5f : 2.4f));
-    const float air = (params.brightModel ? 3400.0f : 1450.0f) + (params.brightModel ? 4.0f : 2.2f) * freqHz;
-    pickupAir.setCutoff (static_cast<float> (sr), clamp (air, 1600.0f, 6200.0f));
+    // Bridge humbucker: mild resonance, then a dark top that matches the reference DI.
+    // Thick model follows the darker PF300 bridge. Bright model keeps more upper
+    // partials, closer to the RG2820 bridge humbucker.
+    const float modelLift = brightModel ? 980.0f : 0.0f;
+    const float resHz = (activePickup ? 1560.0f : 1380.0f) + modelLift + 3.0f * freqHz;
+    const float resQ = activePickup ? 0.80f : 1.00f;
+    pickupResonance.setLowpass (static_cast<float> (sr), clamp (resHz, 1200.0f, 5200.0f), resQ);
+    pickupLowShelf.setLowShelf (static_cast<float> (sr), activePickup ? 165.0f : 135.0f,
+                                brightModel ? 3.0f : (activePickup ? 2.4f : 3.2f));
+    const float air = (brightModel ? 1760.0f : 1280.0f) + (brightModel ? 4.4f : 8.6f) * freqHz;
+    pickupAir.setCutoff (static_cast<float> (sr), clamp (air, brightModel ? 1680.0f : 1360.0f, 6800.0f));
     pickupResonance.reset();
     pickupLowShelf.reset();
     pickupAir.reset();
+    muteTone.reset();
 }
 
 void StringVoice::injectExcitation (const PluckParams& params)
@@ -280,9 +286,10 @@ void StringVoice::injectExcitation (const PluckParams& params)
     const float mute = clamp (params.palmMute, 0.0f, 1.0f);
 
     // Contact time: a hard pick leaves the string sooner and keeps more high partials.
-    const float contactMs = (1.35f - 0.85f * hard) * (1.0f + 0.35f * (1.0f - vel)) * (1.0f + 0.25f * mute);
-    const int contact = std::max (4, static_cast<int> (contactMs * 0.001 * sr));
-    const int scrape = std::max (contact + 2, static_cast<int> ((0.0045f + 0.004f * (1.0f - hard)) * sr));
+    // PF300 attacks rise in about 1.7 ms, with a dark click rather than a bright scrape.
+    const float contactMs = (1.62f - 0.88f * hard) * (1.0f + 0.28f * (1.0f - vel)) * (1.0f + 0.30f * mute);
+    const int contact = std::max (6, static_cast<int> (contactMs * 0.001 * sr));
+    const int scrape = std::max (contact + 2, static_cast<int> ((0.0032f + 0.0028f * (1.0f - hard)) * sr));
     // One full period so the pickup speaks immediately and the loop is filled
     // before the first reflection returns.
     const int period = std::max (scrape + 4, static_cast<int> (std::round (static_cast<float> (sr) / freqHz)));
@@ -298,39 +305,42 @@ void StringVoice::injectExcitation (const PluckParams& params)
 
     std::vector<float> raw (static_cast<size_t> (excLength), 0.0f);
     OnePole scrapeLp;
-    scrapeLp.setCutoff (static_cast<float> (sr), 1800.0f + 5200.0f * hard + 1800.0f * vel);
+    OnePole bodyLp;
+    const float scrapeHz = params.brightModel ? (860.0f + 1900.0f * hard + 420.0f * vel)
+                                              : (900.0f + 1650.0f * hard + 460.0f * vel);
+    scrapeLp.setCutoff (static_cast<float> (sr), scrapeHz);
+    bodyLp.setCutoff (static_cast<float> (sr), params.brightModel ? (860.0f + 1400.0f * hard + 1.2f * freqHz)
+                                                                  : (780.0f + 1050.0f * hard + 2.8f * freqHz));
 
     for (int i = 0; i < excLength; ++i)
     {
-        const float t = static_cast<float> (i) / static_cast<float> (std::max (1, contact));
         // Displacement release: a smooth half-cosine while the pick is in contact, then zero.
         float pulse = 0.0f;
         if (i < contact)
         {
             const float phase = static_cast<float> (i) / static_cast<float> (contact);
-            pulse = 0.5f - 0.5f * std::cos (kPi * phase); // 0 -> 1
-            // Differentiate-ish shape: the string is released, so the excitation is the slope.
+            // Slope of a raised-cosine displacement: strongest in the middle of contact.
             pulse = std::sin (kPi * phase);
         }
-        const float noiseAmt = (0.03f + 0.06f * hard) * (0.35f + 0.65f * vel) * (i < scrape ? 1.0f : 0.0f);
+        const float noiseAmt = (params.brightModel ? (0.016f + 0.034f * hard) : (0.012f + 0.026f * hard))
+            * (0.40f + 0.60f * vel) * (i < scrape ? 1.0f : 0.0f);
         const float n = scrapeLp.process (rng.bipolar()) * noiseAmt;
-        const float amp = (0.22f + 0.78f * vel) * (0.75f + 0.35f * hard);
-        // A short displacement tail fills the first period without adding a pure sine,
-        // which would swamp the upper partials of the higher strings.
+        const float amp = (0.24f + 0.76f * vel) * (0.78f + 0.28f * hard);
+        // A short, lowpassed tail fills the first period so the fundamental speaks
+        // without a bright periodic buzz.
         float body = 0.0f;
         if (i >= contact)
         {
-            const float decay = std::exp (-4.5f * static_cast<float> (i - contact) / static_cast<float> (std::max (1, excLength - contact)));
-            body = 0.18f * amp * decay * pulseShape (i, contact);
+            const float decay = std::exp (-5.2f * static_cast<float> (i - contact) / static_cast<float> (std::max (1, excLength - contact)));
+            body = (params.brightModel ? 0.14f : 0.20f) * amp * decay * pulseShape (i, std::max (contact, period / 3));
         }
-        raw[static_cast<size_t> (i)] = (pulse * amp + body + n) * (1.0f - 0.12f * mute);
-        (void) t;
+        raw[static_cast<size_t> (i)] = bodyLp.process (pulse * amp + body + n);
     }
 
     for (int i = 0; i < excLength; ++i)
     {
         const float delayed = (i >= comb) ? raw[static_cast<size_t> (i - comb)] : 0.0f;
-        excitation[static_cast<size_t> (i)] = raw[static_cast<size_t> (i)] - 0.92f * delayed;
+        excitation[static_cast<size_t> (i)] = raw[static_cast<size_t> (i)] - 0.82f * delayed;
     }
 
     // Humanize: tiny amplitude and a one-sample shift already handled by the caller.
@@ -360,6 +370,7 @@ void StringVoice::pluck (const PluckParams& params)
         for (float& s : pickupDelay)
             s *= 0.18f;
         lossState *= 0.18f;
+        lossState2 *= 0.18f;
         energyState *= 0.18f;
     }
     else
@@ -367,6 +378,7 @@ void StringVoice::pluck (const PluckParams& params)
         std::fill (delay.begin(), delay.end(), 0.0f);
         std::fill (pickupDelay.begin(), pickupDelay.end(), 0.0f);
         lossState = 0;
+        lossState2 = 0;
         energyState = 0;
     }
 
@@ -382,6 +394,8 @@ void StringVoice::pluck (const PluckParams& params)
     active = true;
     samplesSounding = 0;
     twoStage = 0.0f;
+    muteBlend = 0.0f;
+    muteTone.reset();
 }
 
 void StringVoice::release (float tightness)
@@ -396,18 +410,43 @@ void StringVoice::release (float tightness)
     releaseCoeff = std::pow (0.001f, 1.0f / samples);
 }
 
-void StringVoice::setPalmMute (float amount)
+void StringVoice::applyMuteDamping (float amount) noexcept
 {
     palmMute = clamp (amount, 0.0f, 1.0f);
-    if (! active)
-        return;
-    // Live mute changes the decay while the string is ringing.
     const float mute = palmMute;
-    const float baseT60 = 6.5f;
-    const float t60 = baseT60 * (1.0f - 0.92f * mute) + 0.07f * mute;
+    // Palm contact shortens the tail and strips upper partials, but a muted low E
+    // still has a residual fundamental after a few hundred milliseconds.
+    const float t60Low = baseT60Low * (1.0f - 0.64f * mute) + 0.36f * mute;
     const float period = 1.0f / std::max (20.0f, freqHz);
-    loopGainTarget = std::pow (10.0f, -3.0f / std::max (1.0f, t60 / period));
-    lossCoeff = clamp (lossCoeff * (1.0f - 0.55f * mute) + 0.05f * mute, 0.03f, 0.95f);
+    const float loopsPerT60 = std::max (1.0f, t60Low / period);
+    loopGainTarget = std::pow (10.0f, -3.0f / loopsPerT60);
+    loopGain = loopGainTarget;
+    // Keep the loop loss from becoming so dark that the one-pole phase delay
+    // pulls muted notes flat. Extra mute darkness is applied after the pickup.
+    const float mutedLoss = brightModel ? 0.20f : 0.17f;
+    lossCoeff = clamp (openLossCoeff * (1.0f - 0.55f * mute) + mutedLoss * mute, 0.14f, 0.95f);
+    const float muteHz = (brightModel ? 340.0f : 230.0f) + 0.70f * freqHz;
+    muteTone.setLowpass (static_cast<float> (sr), muteHz, 0.75f);
+}
+
+void StringVoice::retuneFundamental() noexcept
+{
+    const float target = static_cast<float> (sr) / std::max (20.0f, freqHz);
+    delaySamples = clamp (delaySamples + (target - loopPhaseDelay (freqHz)), 3.0f, static_cast<float> (delaySize - 8));
+}
+
+void StringVoice::setPalmMute (float amount)
+{
+    const float next = clamp (amount, 0.0f, 1.0f);
+    if (! active)
+    {
+        palmMute = next;
+        return;
+    }
+    if (std::abs (next - palmMute) < 0.002f)
+        return;
+    applyMuteDamping (next);
+    retuneFundamental();
 }
 
 void StringVoice::setFrequency (float hz)
@@ -430,6 +469,14 @@ float StringVoice::processDispersion (float x) noexcept
 float StringVoice::processLoss (float x) noexcept
 {
     lossState += lossCoeff * (x - lossState);
+    // A mild second pole on the lowest thick-model notes keeps the PF300 low E dark
+    // without crushing the A and D strings.
+    if (! brightModel && freqHz < 96.0f && palmMute < 0.2f)
+    {
+        const float c2 = clamp (lossCoeff * 1.22f, 0.10f, 0.94f);
+        lossState2 += c2 * (lossState - lossState2);
+        return lossState2;
+    }
     return lossState;
 }
 
@@ -481,10 +528,10 @@ float StringVoice::process()
     wave = processDispersion (wave);
     wave = processLoss (wave);
 
-    // Two-stage decay: the first ~180 ms loses energy a little faster, then the
-    // fundamental settles into the longer tail measured on the dry references.
-    twoStage += (1.0f - twoStage) * (1.0f - std::exp (-1.0f / (0.18f * static_cast<float> (sr))));
-    const float early = 0.9982f + 0.0016f * twoStage;
+    // Two-stage decay: the first ~140 ms loses energy a little faster, then the
+    // fundamental settles into the tail measured on the dry references.
+    twoStage += (1.0f - twoStage) * (1.0f - std::exp (-1.0f / (0.14f * static_cast<float> (sr))));
+    const float early = (brightModel ? 0.99945f : 0.99905f) + (brightModel ? 0.00048f : 0.00082f) * twoStage;
     float g = loopGainTarget * early;
 
     if (releasing)
@@ -493,9 +540,9 @@ float StringVoice::process()
         g *= releaseDamp;
     }
 
-    // Palm mute also bleeds energy every sample, not only through the loop gain.
+    // A light mute bleed keeps chugs tight without killing the residual body.
     if (palmMute > 0.001f)
-        g *= (1.0f - 0.015f * palmMute);
+        g *= (1.0f - 0.00085f * palmMute);
 
     wave *= g;
     wave = flushDenorm (wave);
@@ -505,6 +552,15 @@ float StringVoice::process()
 
     // Observe the wave that includes the pick, so the attack is not delayed by one period.
     float out = processPickup (wave + exc);
+
+    if (palmMute > 0.02f)
+    {
+        // Keep the pick click bright, then let the palm darken the body.
+        muteBlend += (1.0f - muteBlend) * (1.0f - std::exp (-1.0f / (0.028f * static_cast<float> (sr))));
+        const float muted = muteTone.process (out);
+        const float mix = palmMute * muteBlend;
+        out = out + mix * (muted - out);
+    }
 
     // DC blocker.
     const float dc = out - dcX + 0.995f * dcY;

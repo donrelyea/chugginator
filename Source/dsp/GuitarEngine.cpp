@@ -243,15 +243,19 @@ PluckParams GuitarEngine::makePluck (int stringIndex, int midi, int velocity, ui
     p.inharmonicityB = inharmonicityFor (params.tuning, stringIndex, fret);
     const bool bright = params.model == GuitarModel::BrightHumbucker;
     if (bright)
-        p.inharmonicityB *= 0.72f;
-    // Thick model follows the darker bridge reference. Bright model rings a little shorter
-    // in the lows and keeps more top, which is the audible string difference.
-    const float decayScale = bright ? 0.82f : 1.0f;
-    p.t60Low = decayScale * (4.6f - 0.28f * static_cast<float> (stringIndex) - 0.035f * static_cast<float> (fret)) * (0.92f + 0.12f * lowString);
-    p.t60High = p.t60Low * ((bright ? 0.78f : 0.55f) + 0.06f * static_cast<float> (std::min (stringIndex, 4)));
+        p.inharmonicityB *= 0.78f;
+    // Thick PF300 notes drop about 13.5 dB from 50 to 800 ms. RG2820 rings longer
+    // and keeps more upper partials.
+    const float decayScale = bright ? 1.95f : 1.0f;
+    // Higher strings ring longer in the PF300 take: open A and D lose only about 7 dB
+    // from 50 to 800 ms, while low E loses about 13.5 dB.
+    const float stringRing = stringIndex == 0 ? 1.0f : (stringIndex == 1 ? 1.38f : 1.55f);
+    p.t60Low = decayScale * stringRing * (4.40f - 0.022f * static_cast<float> (fret)) * (0.97f + 0.04f * lowString);
+    p.t60High = p.t60Low * ((bright ? 0.76f : 0.58f) + 0.04f * static_cast<float> (std::min (stringIndex, 4)));
     p.pickPosition = params.pickPosition;
-    // Bridge pickup, close to the bridge so the first comb notch sits above the strong partials.
-    p.pickupPosition = (bright ? 0.048f : 0.062f) + 0.006f * static_cast<float> (stringIndex);
+    // Bridge pickup. Thick model sits a little farther from the bridge so the
+    // fundamental and second partial stay closer to the PF300 balance.
+    p.pickupPosition = (bright ? 0.080f : 0.086f) + 0.004f * static_cast<float> (stringIndex);
     p.brightModel = bright;
     p.velocity = strengthFor (velocity);
     p.hardness = params.pickHardness;
