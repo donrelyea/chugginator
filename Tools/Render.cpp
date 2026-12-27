@@ -92,6 +92,7 @@ int main (int argc, char* argv[])
         setParam (proc, chug::Param::palmMute, 0.0f);
         setParam (proc, chug::Param::velMode, 0.0f);
         setParam (proc, chug::Param::autoChord, 0.0f);
+        setParam (proc, chug::Param::pickGrit, 1.0f);
         proc.prepareToPlay (sr, 256);
         for (int midi : { 40, 43, 45, 47, 48, 50, 52, 55 })
         {
@@ -128,6 +129,19 @@ int main (int argc, char* argv[])
 
     renderDryModel (6, "chugginez300");
     renderDryModel (7, "chugginez2820");
+
+    proc.setCurrentProgram (6);
+    setParam (proc, chug::Param::diMode, 1.0f);
+    setParam (proc, chug::Param::humanize, 0.0f);
+    setParam (proc, chug::Param::palmMute, 0.0f);
+    setParam (proc, chug::Param::velMode, 0.0f);
+    setParam (proc, chug::Param::pickGrit, 0.0f);
+    proc.prepareToPlay (sr, 256);
+    writeWav (outDir.getChildFile ("chugginez300-open-40-gritoff.wav"), renderNote (proc, 40, 110, 2.0, sr), sr);
+    setParam (proc, chug::Param::palmMute, 0.88f);
+    proc.prepareToPlay (sr, 256);
+    writeWav (outDir.getChildFile ("chugginez300-mute-40-gritoff.wav"), renderNote (proc, 40, 96, 1.4, sr), sr);
+    setParam (proc, chug::Param::pickGrit, 1.0f);
 
     renderNamed ("demo-modern-chug.wav", 1, 36, 118, 2.4);
     renderNamed ("demo-thrash.wav", 0, 40, 120, 2.2);
@@ -174,6 +188,7 @@ int main (int argc, char* argv[])
     };
 
     renderRiff ("riff-modern-chug.wav", 1);
+    renderRiff ("riff-distorted-chug.wav", 1);
     renderRiff ("riff-thrash.wav", 0);
     renderRiff ("riff-deathcore.wav", 3);
     renderRiff ("riff-doom.wav", 4);

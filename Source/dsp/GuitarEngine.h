@@ -53,6 +53,7 @@ struct GuitarParams
     float pickHardness = 0.72f;
     float tightness = 0.55f;
     float humanize = 0.18f;
+    bool pickGrit = true;
     bool autoPowerChord = false;
     float modWheel = 0.0f;
 };

@@ -246,12 +246,12 @@ PluckParams GuitarEngine::makePluck (int stringIndex, int midi, int velocity, ui
         p.inharmonicityB *= 0.78f;
     // Thick PF300 notes drop about 13.5 dB from 50 to 800 ms. RG2820 rings longer
     // and keeps more upper partials.
-    const float decayScale = bright ? 1.95f : 1.0f;
-    // Higher strings ring longer in the PF300 take: open A and D lose only about 7 dB
-    // from 50 to 800 ms, while low E loses about 13.5 dB.
-    const float stringRing = stringIndex == 0 ? 1.0f : (stringIndex == 1 ? 1.38f : 1.55f);
-    p.t60Low = decayScale * stringRing * (4.40f - 0.022f * static_cast<float> (fret)) * (0.97f + 0.04f * lowString);
-    p.t60High = p.t60Low * ((bright ? 0.76f : 0.58f) + 0.04f * static_cast<float> (std::min (stringIndex, 4)));
+    const float decayScale = bright ? 2.35f : 1.0f;
+    // Open A and D ring longer than low E on the thicker bridge reference.
+    // The brighter reference also holds its D string much longer than the first pass.
+    const float stringRing = stringIndex == 0 ? 1.0f : (stringIndex == 1 ? 1.78f : (bright ? 2.45f : 1.98f));
+    p.t60Low = decayScale * stringRing * (4.40f - 0.018f * static_cast<float> (fret)) * (0.97f + 0.04f * lowString);
+    p.t60High = p.t60Low * ((bright ? 0.94f : 0.72f) + 0.04f * static_cast<float> (std::min (stringIndex, 4)));
     p.pickPosition = params.pickPosition;
     // Bridge pickup. Thick model sits a little farther from the bridge so the
     // fundamental and second partial stay closer to the PF300 balance.
@@ -261,6 +261,9 @@ PluckParams GuitarEngine::makePluck (int stringIndex, int midi, int velocity, ui
     p.hardness = params.pickHardness;
     p.palmMute = mute;
     p.humanize = params.humanize;
+    p.pickGrit = params.pickGrit;
+    p.stringIndex = stringIndex;
+    p.fret = fret;
     p.seed = seed;
     p.activePickup = params.pickup == PickupVoicing::TightActiveBridge;
 
@@ -292,6 +295,7 @@ void GuitarEngine::startString (int stringIndex, int midi, int velocity, bool)
     second.t60High *= 0.65f;
     second.velocity *= 0.28f;
     second.seed = seed ^ 0x9e3779b9u;
+    second.pickGrit = false;
     slot.secondary.setMidiNote (midi);
     slot.secondary.pluck (second);
     slot.midi = midi;

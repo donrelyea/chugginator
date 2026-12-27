@@ -52,6 +52,7 @@ private:
     juce::TextButton prevPreset { "<" }, nextPreset { ">" }, saveButton { "Save" }, loadButton { "Load" };
     juce::TextButton auditionButton { "Audition Riff" };
     juce::ToggleButton chordButton { "Auto Power Chord" };
+    juce::ToggleButton gritButton { "Pick Grit" };
     juce::ToggleButton diButton { "Dry DI" };
     juce::ToggleButton limiterButton { "Limiter" };
 
@@ -71,7 +72,7 @@ private:
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
     std::vector<std::unique_ptr<Attachment>> sliderAttachments;
     std::unique_ptr<BoxAttachment> tuningAttach, pickupAttach, modelAttach, velAttach;
-    std::unique_ptr<ButtonAttachment> chordAttach, diAttach, limAttach;
+    std::unique_ptr<ButtonAttachment> chordAttach, gritAttach, diAttach, limAttach;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChugginatorEditor)
 };

@@ -160,6 +160,7 @@ ChugginatorEditor::ChugginatorEditor (ChugginatorProcessor& p)
     addAndMakeVisible (loadButton);
     addAndMakeVisible (auditionButton);
     addAndMakeVisible (chordButton);
+    addAndMakeVisible (gritButton);
     addAndMakeVisible (diButton);
     addAndMakeVisible (limiterButton);
     addAndMakeVisible (inputMeter);
@@ -206,6 +207,7 @@ ChugginatorEditor::ChugginatorEditor (ChugginatorProcessor& p)
     modelAttach = std::make_unique<BoxAttachment> (proc.apvts, chug::Param::guitarModel, modelBox);
     velAttach = std::make_unique<BoxAttachment> (proc.apvts, chug::Param::velMode, velBox);
     chordAttach = std::make_unique<ButtonAttachment> (proc.apvts, chug::Param::autoChord, chordButton);
+    gritAttach = std::make_unique<ButtonAttachment> (proc.apvts, chug::Param::pickGrit, gritButton);
     diAttach = std::make_unique<ButtonAttachment> (proc.apvts, chug::Param::diMode, diButton);
     limAttach = std::make_unique<ButtonAttachment> (proc.apvts, chug::Param::limiter, limiterButton);
 
@@ -336,7 +338,8 @@ void ChugginatorEditor::resized()
     modelBox.setBounds (520, 96, 200, 30);
     velL.setBounds (734, 74, 90, 18);
     velBox.setBounds (734, 96, 160, 30);
-    chordButton.setBounds (910, 96, 200, 30);
+    chordButton.setBounds (860, 96, 168, 30);
+    gritButton.setBounds (1036, 96, 140, 30);
 
     auto placeKnob = [] (juce::Label& lab, juce::Slider& sl, int x, int y)
     {

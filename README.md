@@ -31,6 +31,7 @@ Notes outside the selected range are folded by octaves into the playable range.
 ## Playing
 
 - **Palm Mute**, **Pick Position**, **Pick Hardness**, **Tightness**, and **Humanize** shape the articulation.
+- **Pick Grit** is on by default. It adds a short, randomized pick scrape to the first few milliseconds of each note, including palm-muted notes. Turn it off for a smoother attack.
 - Mod wheel (CC1) adds palm muting.
 - **Normal** velocity mode uses velocity mainly for pick strength.
 - **Riffinator** velocity mode treats lower velocities as palm mutes and higher velocities as accents. Riffinator commonly writes muted or unaccented notes around velocity 70–90 and accents around 108–124.

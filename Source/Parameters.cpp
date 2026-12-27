@@ -29,6 +29,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     p.push_back (std::make_unique<juce::AudioParameterFloat> (Param::pickHard, "Pick Hardness", 0.0f, 1.0f, 0.74f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> (Param::tightness, "Tightness", 0.0f, 1.0f, 0.62f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> (Param::humanize, "Humanize", 0.0f, 1.0f, 0.22f));
+    p.push_back (std::make_unique<juce::AudioParameterBool> (Param::pickGrit, "Pick Grit", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> (Param::autoChord, "Auto Power Chord", false));
     p.push_back (std::make_unique<juce::AudioParameterFloat> (
         Param::inputTrim, "Input Trim", juce::NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f));

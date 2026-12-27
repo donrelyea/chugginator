@@ -16,6 +16,7 @@ inline constexpr const char* pickPos = "pickPos";
 inline constexpr const char* pickHard = "pickHard";
 inline constexpr const char* tightness = "tightness";
 inline constexpr const char* humanize = "humanize";
+inline constexpr const char* pickGrit = "pickGrit";
 inline constexpr const char* autoChord = "autoChord";
 inline constexpr const char* inputTrim = "inputTrim";
 inline constexpr const char* boost = "boost";

@@ -23,6 +23,9 @@ struct PluckParams
     uint32_t seed = 1;
     bool activePickup = true;
     bool brightModel = false;
+    bool pickGrit = true;
+    int stringIndex = 0;
+    int fret = 0;
 };
 
 // Digital-waveguide model of one picked steel string, observed by a magnetic pickup.
@@ -58,6 +61,7 @@ private:
     float allpassPhaseDelay (float coeff, float freq) const noexcept;
     void injectExcitation (const PluckParams& params);
     float nextExcitation() noexcept;
+    float nextPickGrit() noexcept;
 
     double sr = 48000.0;
     std::vector<float> delay;
@@ -93,7 +97,9 @@ private:
     float pickupApZ = 0.0f;
     float pickupApA = 0.0f;
     Biquad pickupResonance;
+    Biquad pickupPresence;
     Biquad pickupLowShelf;
+    int stringIndex = 0;
     OnePole pickupAir;
     Biquad muteTone;
     float pickupMix = 1.0f;
@@ -102,10 +108,27 @@ private:
     std::vector<float> excitation;
     int excIndex = 0;
     int excLength = 0;
+    bool gritOn = false;
+    int gritLeft = 0;
+    int gritLength = 0;
+    float gritGain = 0.0f;
+    float gritHp = 0.0f;
+    float gritLp = 0.0f;
+    float knockZ1 = 0.0f;
+    float knockZ2 = 0.0f;
+    float knockA1 = 0.0f;
+    float knockA2 = 0.0f;
+    float knockGain = 0.0f;
+    float gritLpCoeff = 0.2f;
+    float gritHpCoeff = 0.08f;
+    float gritChatter = 2.5f;
+    float gritPhase = 0.0f;
+    Rng gritRng;
 
     float dcX = 0, dcY = 0;
     float energyState = 0;
     float palmMute = 0;
+    float pendingMute = 0;
     float releaseDamp = 1.0f;
     float releaseCoeff = 1.0f;
     bool releasing = false;

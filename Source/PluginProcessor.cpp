@@ -52,6 +52,7 @@ void ChugginatorProcessor::pullParams()
     g.pickHardness = raw (apvts, chug::Param::pickHard);
     g.tightness = raw (apvts, chug::Param::tightness);
     g.humanize = raw (apvts, chug::Param::humanize);
+    g.pickGrit = raw (apvts, chug::Param::pickGrit) > 0.5f;
     g.autoPowerChord = raw (apvts, chug::Param::autoChord) > 0.5f;
     g.modWheel = modWheel.load();
     guitar.setParams (g);

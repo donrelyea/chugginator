@@ -126,6 +126,7 @@ void applyFactoryPreset (juce::AudioProcessorValueTreeState& state, int index)
     setFloat (state, Param::pickHard, p.hard);
     setFloat (state, Param::tightness, p.tight);
     setFloat (state, Param::humanize, p.human);
+    setBool (state, Param::pickGrit, true);
     setBool (state, Param::autoChord, p.chord);
     setFloat (state, Param::inputTrim, p.inTrim);
     setFloat (state, Param::boost, p.boost);

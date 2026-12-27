@@ -50,6 +50,7 @@ void StringVoice::reset()
     lossState = 0;
     lossState2 = 0;
     pickupResonance.reset();
+    pickupPresence.reset();
     pickupLowShelf.reset();
     pickupAir.reset();
     muteTone.reset();
@@ -59,6 +60,8 @@ void StringVoice::reset()
     releasing = false;
     releaseDamp = 1.0f;
     excIndex = excLength = 0;
+    gritLeft = 0;
+    gritOn = false;
     midi = -1;
     samplesSounding = 0;
     twoStage = 0;
@@ -187,22 +190,28 @@ void StringVoice::configureLoop (const PluckParams& params)
     // Frequency-dependent loss. Higher partials decay faster, matching steel strings.
     brightModel = params.brightModel;
     activePickup = params.activePickup;
+    stringIndex = params.stringIndex;
     baseT60Low = std::max (0.4f, params.t60Low);
     baseT60High = std::max (0.2f, params.t60High);
-    palmMute = clamp (params.palmMute, 0.0f, 1.0f);
+    pendingMute = clamp (params.palmMute, 0.0f, 1.0f);
+    // The pick strike stays bright for the first ~22 ms. Palm damping starts after that.
+    palmMute = 0.0f;
 
-    // Thick PF300-style strings keep a dark loop on the low E, then open up on A and D
-    // so those strings keep the measured third-partial body. The RG2820 model stays brighter.
+    // Low E stays dark, including fretted notes. A and D open up so their bodies
+    // keep the measured upper partials. The brighter model stays ahead of the thick one.
+    const float stringLift = params.stringIndex <= 0 ? 0.0f
+        : (params.stringIndex == 1 ? 0.22f : 0.38f);
+    const float fretDark = params.stringIndex <= 0 ? 0.10f * clamp (static_cast<float> (params.fret) / 7.0f, 0.0f, 1.0f) : 0.0f;
     const float freqNorm = clamp ((freqHz - 80.0f) / 120.0f, 0.0f, 1.0f);
     const float openBright = brightModel
-        ? clamp (0.34f + 0.46f * freqNorm, 0.30f, 0.92f)
-        : clamp (0.26f + 0.74f * freqNorm, 0.24f, 0.92f);
+        ? clamp (0.36f + 0.28f * freqNorm + 0.55f * stringLift - 0.4f * fretDark, 0.30f, 0.94f)
+        : clamp (0.25f + 0.22f * freqNorm + 0.85f * stringLift - fretDark, 0.22f, 0.94f);
     brightness = openBright;
     const float highRatio = clamp (baseT60High / std::max (0.05f, baseT60Low), 0.18f, 1.0f);
     openLossCoeff = brightModel
         ? clamp (0.26f + 0.50f * brightness * (0.52f + 0.48f * highRatio), 0.22f, 0.92f)
         : clamp (0.20f + 0.54f * brightness * (0.48f + 0.52f * highRatio), 0.17f, 0.88f);
-    applyMuteDamping (palmMute);
+    applyMuteDamping (0.0f);
     lossState = 0.0f;
     lossState2 = 0.0f;
 
@@ -262,17 +271,27 @@ void StringVoice::configureLoop (const PluckParams& params)
     pickupApA = 0.0f;
 
     // Bridge humbucker: mild resonance, then a dark top that matches the reference DI.
-    // Thick model follows the darker PF300 bridge. Bright model keeps more upper
-    // partials, closer to the RG2820 bridge humbucker.
+    // Thick model follows the darker bridge reference. Bright model keeps more upper
+    // partials, closer to the brighter 25.5-inch bridge reference.
     const float modelLift = brightModel ? 980.0f : 0.0f;
     const float resHz = (activePickup ? 1560.0f : 1380.0f) + modelLift + 3.0f * freqHz;
     const float resQ = activePickup ? 0.80f : 1.00f;
     pickupResonance.setLowpass (static_cast<float> (sr), clamp (resHz, 1200.0f, 5200.0f), resQ);
+    // A and D need the upper-mid partials that the thicker and brighter references keep.
+    // Low E stays without this lift so its body does not get brighter.
+    if (stringIndex <= 0)
+        pickupPresence.setPeak (static_cast<float> (sr), 700.0f, 0.8f, 0.0f);
+    else if (stringIndex == 1)
+        pickupPresence.setPeak (static_cast<float> (sr), 640.0f, 0.85f, brightModel ? 1.2f : 4.2f);
+    else
+        pickupPresence.setPeak (static_cast<float> (sr), 740.0f, 0.62f, brightModel ? 1.6f : 8.0f);
     pickupLowShelf.setLowShelf (static_cast<float> (sr), activePickup ? 165.0f : 135.0f,
                                 brightModel ? 3.0f : (activePickup ? 2.4f : 3.2f));
-    const float air = (brightModel ? 1760.0f : 1280.0f) + (brightModel ? 4.4f : 8.6f) * freqHz;
-    pickupAir.setCutoff (static_cast<float> (sr), clamp (air, brightModel ? 1680.0f : 1360.0f, 6800.0f));
+    const float airLift = params.stringIndex <= 0 ? 0.0f : (params.stringIndex == 1 ? 420.0f : 780.0f);
+    const float air = (brightModel ? 1760.0f : 1240.0f) + (brightModel ? 4.4f : 6.2f) * freqHz + airLift;
+    pickupAir.setCutoff (static_cast<float> (sr), clamp (air, brightModel ? 1680.0f : 1280.0f, 7200.0f));
     pickupResonance.reset();
+    pickupPresence.reset();
     pickupLowShelf.reset();
     pickupAir.reset();
     muteTone.reset();
@@ -286,7 +305,7 @@ void StringVoice::injectExcitation (const PluckParams& params)
     const float mute = clamp (params.palmMute, 0.0f, 1.0f);
 
     // Contact time: a hard pick leaves the string sooner and keeps more high partials.
-    // PF300 attacks rise in about 1.7 ms, with a dark click rather than a bright scrape.
+    // Reference attacks rise in about 1.7 ms, with a short pick scrape rather than a dull click.
     const float contactMs = (1.62f - 0.88f * hard) * (1.0f + 0.28f * (1.0f - vel)) * (1.0f + 0.30f * mute);
     const int contact = std::max (6, static_cast<int> (contactMs * 0.001 * sr));
     const int scrape = std::max (contact + 2, static_cast<int> ((0.0032f + 0.0028f * (1.0f - hard)) * sr));
@@ -309,8 +328,9 @@ void StringVoice::injectExcitation (const PluckParams& params)
     const float scrapeHz = params.brightModel ? (860.0f + 1900.0f * hard + 420.0f * vel)
                                               : (900.0f + 1650.0f * hard + 460.0f * vel);
     scrapeLp.setCutoff (static_cast<float> (sr), scrapeHz);
-    bodyLp.setCutoff (static_cast<float> (sr), params.brightModel ? (860.0f + 1400.0f * hard + 1.2f * freqHz)
-                                                                  : (780.0f + 1050.0f * hard + 2.8f * freqHz));
+    const float stringAir = params.stringIndex <= 0 ? 0.0f : (params.stringIndex == 1 ? 280.0f : 520.0f);
+    bodyLp.setCutoff (static_cast<float> (sr), params.brightModel ? (860.0f + 1400.0f * hard + 1.2f * freqHz + stringAir)
+                                                                  : (760.0f + 980.0f * hard + 1.6f * freqHz + stringAir));
 
     for (int i = 0; i < excLength; ++i)
     {
@@ -359,6 +379,27 @@ float StringVoice::nextExcitation() noexcept
     return excitation[static_cast<size_t> (excIndex++)];
 }
 
+float StringVoice::nextPickGrit() noexcept
+{
+    if (! gritOn || gritLeft <= 0 || gritLength <= 0)
+        return 0.0f;
+    const int i = gritLength - gritLeft;
+    --gritLeft;
+    const float t = static_cast<float> (i) / static_cast<float> (gritLength);
+    const float rise = clamp (static_cast<float> (i) / std::max (1.0f, 0.0004f * static_cast<float> (sr)), 0.0f, 1.0f);
+    const float env = rise * std::exp (-3.2f * t)
+        * (0.68f + 0.32f * std::sin (2.0f * kPi * (gritChatter * t + gritPhase)));
+    const float noise = gritRng.bipolar();
+    gritLp += gritLpCoeff * (noise - gritLp);
+    gritHp += gritHpCoeff * (gritLp - gritHp);
+    const float knockIn = (i < static_cast<int> (0.0012 * sr)) ? noise : 0.0f;
+    const float knock = knockIn - knockA1 * knockZ1 - knockA2 * knockZ2;
+    knockZ2 = knockZ1;
+    knockZ1 = knock;
+    const float knockEnv = std::exp (-static_cast<float> (i) / std::max (1.0f, 0.006f * static_cast<float> (sr)));
+    return (gritLp - gritHp) * env * gritGain + knock * knockGain * knockEnv;
+}
+
 void StringVoice::pluck (const PluckParams& params)
 {
     // Fast retrigger: keep a little of the previous vibration so the new pick
@@ -384,6 +425,31 @@ void StringVoice::pluck (const PluckParams& params)
 
     configureLoop (params);
     injectExcitation (params);
+    gritOn = params.pickGrit;
+    gritRng = Rng ((params.seed ? params.seed : 1u) ^ 0x51ed270bu);
+    const float mute = clamp (params.palmMute, 0.0f, 1.0f);
+    const float hard = clamp (params.hardness, 0.0f, 1.0f);
+    const float vel = clamp (params.velocity, 0.02f, 1.0f);
+    const float gritMs = (mute > 0.45f ? 4.8f : 6.4f) + 1.8f * gritRng.uni();
+    gritLength = std::max (8, static_cast<int> (gritMs * 0.001 * sr));
+    gritLeft = gritOn ? gritLength : 0;
+    gritGain = gritOn ? (0.085f + 0.070f * hard) * (0.55f + 0.45f * vel) * (0.84f + 0.28f * gritRng.uni()) : 0.0f;
+    const float gritHz = ((params.brightModel ? 5600.0f : 4800.0f) + 1200.0f * hard) * (mute > 0.45f ? 0.86f : 1.0f);
+    gritLpCoeff = clamp (1.0f - std::exp (-2.0f * 3.14159265f * gritHz / static_cast<float> (sr)), 0.05f, 0.95f);
+    gritHpCoeff = clamp (1.0f - std::exp (-2.0f * 3.14159265f * (1100.0f + 500.0f * hard) / static_cast<float> (sr)), 0.02f, 0.6f);
+    gritChatter = 2.2f + 3.2f * gritRng.uni();
+    gritPhase = gritRng.uni();
+    gritHp = 0.0f;
+    gritLp = 0.0f;
+    knockZ1 = 0.0f;
+    knockZ2 = 0.0f;
+    // A short mid knock gives the pick attack the 600-1500 Hz body heard on the references.
+    const float knockHz = 980.0f + 280.0f * hard + 80.0f * gritRng.bipolar();
+    const float w = 2.0f * 3.14159265f * knockHz / static_cast<float> (sr);
+    const float r = 0.992f;
+    knockA1 = -2.0f * r * std::cos (w);
+    knockA2 = r * r;
+    knockGain = gritOn ? (0.020f + 0.016f * hard) * (0.6f + 0.4f * vel) : 0.0f;
     dispZ.fill (0.0f);
     apZ = 0;
     pickupApZ = 0;
@@ -443,6 +509,9 @@ void StringVoice::setPalmMute (float amount)
         palmMute = next;
         return;
     }
+    pendingMute = next;
+    if (samplesSounding < static_cast<int> (0.022 * sr))
+        return;
     if (std::abs (next - palmMute) < 0.002f)
         return;
     applyMuteDamping (next);
@@ -469,7 +538,7 @@ float StringVoice::processDispersion (float x) noexcept
 float StringVoice::processLoss (float x) noexcept
 {
     lossState += lossCoeff * (x - lossState);
-    // A mild second pole on the lowest thick-model notes keeps the PF300 low E dark
+    // A mild second pole on the lowest thick-model notes keeps low E dark
     // without crushing the A and D strings.
     if (! brightModel && freqHz < 96.0f && palmMute < 0.2f)
     {
@@ -506,6 +575,7 @@ float StringVoice::processPickup (float x) noexcept
 
     float comb = x - 0.96f * delayed;
     comb = pickupLowShelf.process (comb);
+    comb = pickupPresence.process (comb);
     comb = pickupResonance.process (comb);
     comb = pickupAir.process (comb);
     return comb;
@@ -552,11 +622,15 @@ float StringVoice::process()
 
     // Observe the wave that includes the pick, so the attack is not delayed by one period.
     float out = processPickup (wave + exc);
+    // Pick scrape is heard at the pickup, after the dark string filters, and only
+    // for the first few milliseconds so the body of the note stays unchanged.
+    out += nextPickGrit();
 
     if (palmMute > 0.02f)
     {
-        // Keep the pick click bright, then let the palm darken the body.
-        muteBlend += (1.0f - muteBlend) * (1.0f - std::exp (-1.0f / (0.028f * static_cast<float> (sr))));
+        // Leave the first ~24 ms bright, including the pick scrape, then darken the muted body.
+        const float held = samplesSounding < static_cast<int> (0.024 * sr) ? 0.0f : 1.0f;
+        muteBlend += (held - muteBlend) * (1.0f - std::exp (-1.0f / (0.030f * static_cast<float> (sr))));
         const float muted = muteTone.process (out);
         const float mix = palmMute * muteBlend;
         out = out + mix * (muted - out);
@@ -570,6 +644,12 @@ float StringVoice::process()
 
     energyState = 0.995f * energyState + 0.005f * std::abs (out);
     ++samplesSounding;
+    if (pendingMute > 0.02f && palmMute < pendingMute - 0.002f
+        && samplesSounding >= static_cast<int> (0.022 * sr))
+    {
+        applyMuteDamping (pendingMute);
+        retuneFundamental();
+    }
 
     if (releasing && releaseDamp < 0.0008f)
     {

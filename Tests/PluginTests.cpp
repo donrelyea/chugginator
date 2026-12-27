@@ -385,6 +385,43 @@ int main (int argc, char* argv[])
     expect (std::abs (gain - 0.81f) < 0.02f, "state restore recovers amp gain");
     expect (restored.getCurrentProgram() == 2, "state restore recovers program");
 
+    // Pick grit defaults on, changes only the attack, and survives state restore.
+    {
+        expect (proc.apvts.getRawParameterValue (chug::Param::pickGrit)->load() > 0.5f, "pick grit defaults on");
+        proc.setCurrentProgram (5);
+        setParam (proc, chug::Param::diMode, 1.0f);
+        setParam (proc, chug::Param::humanize, 0.0f);
+        setParam (proc, chug::Param::palmMute, 0.0f);
+        setParam (proc, chug::Param::velMode, 0.0f);
+        setParam (proc, chug::Param::pickGrit, 1.0f);
+        proc.prepareToPlay (sr, 256);
+        auto gritOn = render (proc, sr, 40, 110, 0.25, 0.30, false);
+        setParam (proc, chug::Param::pickGrit, 0.0f);
+        proc.prepareToPlay (sr, 256);
+        auto gritOff = render (proc, sr, 40, 110, 0.25, 0.30, false);
+        const int attackN = static_cast<int> (0.008 * sr);
+        double diff = 0.0;
+        for (int i = 0; i < attackN; ++i)
+            diff += std::abs (gritOn.getSample (0, i) - gritOff.getSample (0, i));
+        expect (diff > 0.01, "pick grit changes the first milliseconds");
+        expect (finiteBounded (gritOn) && finiteBounded (gritOff), "pick grit renders stay finite");
+
+        setParam (proc, chug::Param::palmMute, 0.88f);
+        setParam (proc, chug::Param::pickGrit, 1.0f);
+        proc.prepareToPlay (sr, 256);
+        auto muteGrit = render (proc, sr, 40, 96, 0.20, 0.24, false);
+        expect (finiteBounded (muteGrit) && rms (muteGrit, 0, static_cast<int> (0.02 * sr)) > 0.0004f,
+                "palm-muted notes still speak with pick grit");
+
+        setParam (proc, chug::Param::pickGrit, 0.0f);
+        juce::MemoryBlock gritState;
+        proc.getStateInformation (gritState);
+        ChugginatorProcessor gritRestored;
+        gritRestored.setStateInformation (gritState.getData(), static_cast<int> (gritState.getSize()));
+        expect (gritRestored.apvts.getRawParameterValue (chug::Param::pickGrit)->load() < 0.5f,
+                "state restore recovers pick grit off");
+    }
+
     // User preset round trip.
     {
         auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("chugginator-preset-test");
