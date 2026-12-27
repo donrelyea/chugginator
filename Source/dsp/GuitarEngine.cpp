@@ -267,13 +267,18 @@ PluckParams GuitarEngine::makePluck (int stringIndex, int midi, int velocity, ui
     p.seed = seed;
     p.activePickup = params.pickup == PickupVoicing::TightActiveBridge;
 
-    if (params.humanize > 0.0f)
+    // Small always-on variation keeps repeated chugs from sounding identical.
+    // Timing stays on the MIDI event; only level, mute, and decay move a little.
     {
-        Rng local (seed);
-        p.pickPosition = clamp (p.pickPosition + params.humanize * 0.025f * local.bipolar(), 0.05f, 0.32f);
-        p.hardness = clamp (p.hardness + params.humanize * 0.08f * local.bipolar(), 0.0f, 1.0f);
-        p.velocity = clamp (p.velocity * (1.0f + params.humanize * 0.07f * local.bipolar()), 0.05f, 1.0f);
-        // A few cents of slow pitch drift is handled by the secondary polarization instead.
+        Rng local (seed ^ 0xA5A5u);
+        const float amount = 0.35f + 0.65f * params.humanize;
+        p.pickPosition = clamp (p.pickPosition + amount * 0.012f * local.bipolar(), 0.05f, 0.32f);
+        p.hardness = clamp (p.hardness + amount * 0.035f * local.bipolar(), 0.0f, 1.0f);
+        p.velocity = clamp (p.velocity * (1.0f + amount * 0.045f * local.bipolar()), 0.05f, 1.0f);
+        p.t60Low *= 1.0f + amount * 0.035f * local.bipolar();
+        p.t60High *= 1.0f + amount * 0.040f * local.bipolar();
+        if (p.palmMute > 0.25f)
+            p.palmMute = clamp (p.palmMute + amount * 0.030f * local.bipolar(), 0.0f, 1.0f);
     }
     return p;
 }

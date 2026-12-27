@@ -137,6 +137,7 @@ private:
     int samplesSounding = 0;
     float twoStage = 0.0f;
     float muteBlend = 0.0f;
+    float muteFade = 1.0f;
     float freqHz = 82.41f;
     Rng rng;
 };

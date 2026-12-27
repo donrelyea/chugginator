@@ -66,6 +66,7 @@ void StringVoice::reset()
     samplesSounding = 0;
     twoStage = 0;
     muteBlend = 0;
+    muteFade = 1.0f;
 }
 
 float StringVoice::readDelay (float delaySamplesIn) const noexcept
@@ -406,13 +407,16 @@ void StringVoice::pluck (const PluckParams& params)
     // interrupts the old note without a click, then overwrite the loop.
     if (active)
     {
+        // A new pick replaces the old vibration. Muted retriggers keep only a
+        // trace of the previous chug so the notes do not melt together.
+        const float keep = params.palmMute > 0.35f ? 0.035f : 0.10f;
         for (float& s : delay)
-            s *= 0.18f;
+            s *= keep;
         for (float& s : pickupDelay)
-            s *= 0.18f;
-        lossState *= 0.18f;
-        lossState2 *= 0.18f;
-        energyState *= 0.18f;
+            s *= keep;
+        lossState *= keep;
+        lossState2 *= keep;
+        energyState *= keep;
     }
     else
     {
@@ -461,6 +465,7 @@ void StringVoice::pluck (const PluckParams& params)
     samplesSounding = 0;
     twoStage = 0.0f;
     muteBlend = 0.0f;
+    muteFade = 1.0f;
     muteTone.reset();
 }
 
@@ -471,7 +476,8 @@ void StringVoice::release (float tightness)
     releasing = true;
     // Tightness 0 lets the note ring; 1 stops it quickly but still fades, so no click.
     const float t = clamp (tightness, 0.0f, 1.0f);
-    const float releaseMs = 90.0f - 72.0f * t;
+    // Muted notes must clear before the next 16th. Open notes keep the longer release.
+    const float releaseMs = pendingMute > 0.35f ? (16.0f - 8.0f * t) : (90.0f - 72.0f * t);
     const float samples = std::max (8.0f, releaseMs * 0.001f * static_cast<float> (sr));
     releaseCoeff = std::pow (0.001f, 1.0f / samples);
 }
@@ -482,7 +488,10 @@ void StringVoice::applyMuteDamping (float amount) noexcept
     const float mute = palmMute;
     // Palm contact shortens the tail and strips upper partials, but a muted low E
     // still has a residual fundamental after a few hundred milliseconds.
-    const float t60Low = baseT60Low * (1.0f - 0.64f * mute) + 0.36f * mute;
+    // Tight palm mutes decay fast enough to leave a short gap before the next
+    // 16th at chug tempos. Light mute stays closer to an open note.
+    const float tight = mute * mute;
+    const float t60Low = baseT60Low * (1.0f - 0.78f * mute) + (0.42f - 0.22f * tight) * mute;
     const float period = 1.0f / std::max (20.0f, freqHz);
     const float loopsPerT60 = std::max (1.0f, t60Low / period);
     loopGainTarget = std::pow (10.0f, -3.0f / loopsPerT60);
@@ -612,7 +621,7 @@ float StringVoice::process()
 
     // A light mute bleed keeps chugs tight without killing the residual body.
     if (palmMute > 0.001f)
-        g *= (1.0f - 0.00085f * palmMute);
+        g *= (1.0f - 0.0024f * palmMute);
 
     wave *= g;
     wave = flushDenorm (wave);
@@ -641,6 +650,22 @@ float StringVoice::process()
     dcX = out;
     dcY = dc;
     out = dc;
+
+    // After the pick attack, a tight mute fades the tail so consecutive chugs
+    // stay separate, including through a distorted amp.
+    if (palmMute > 0.40f)
+    {
+        const float t = static_cast<float> (samplesSounding) / static_cast<float> (sr);
+        const float start = 0.030f;
+        if (t > start)
+        {
+            // Deep enough that a high-gain amp still leaves a short gap between chugs.
+            const float fadeSec = 0.026f + 0.016f * (1.0f - palmMute);
+            const float target = std::exp (-(t - start) / fadeSec);
+            muteFade += 0.12f * (target - muteFade);
+            out *= muteFade;
+        }
+    }
 
     energyState = 0.995f * energyState + 0.005f * std::abs (out);
     ++samplesSounding;

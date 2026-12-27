@@ -62,6 +62,9 @@ private:
     float dblPhase = 0.0f;
 
     float limGain = 1.0f;
+    float gateEnv = 0.0f;
+    float gatePeak = 0.0f;
+    float gateGain = 1.0f;
     float inPeak = 0.0f;
     float outPeak = 0.0f;
     float dcX = 0, dcY = 0;

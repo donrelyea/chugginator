@@ -349,6 +349,85 @@ int main (int argc, char* argv[])
         expect (peaks >= 7, "fast 16th-note chugs remain distinct");
     }
 
+    // 140 BPM palm-muted 16ths need a short gap before the next chug.
+    {
+        auto renderChugs = [&] (bool dry)
+        {
+            proc.setCurrentProgram (dry ? 5 : 1);
+            setParam (proc, chug::Param::diMode, dry ? 1.0f : 0.0f);
+            setParam (proc, chug::Param::palmMute, dry ? 0.82f : 0.2f);
+            setParam (proc, chug::Param::velMode, dry ? 0.0f : 1.0f);
+            setParam (proc, chug::Param::humanize, 0.0f);
+            proc.prepareToPlay (sr, 256);
+            const double bpm = 140.0;
+            const int step = static_cast<int> (sr * 60.0 / bpm / 4.0);
+            const int hits = 8;
+            const int n = step * hits + static_cast<int> (0.15 * sr);
+            juce::AudioBuffer<float> out (2, n);
+            out.clear();
+            int done = 0;
+            while (done < n)
+            {
+                const int chunk = std::min (256, n - done);
+                juce::AudioBuffer<float> buf (2, chunk);
+                juce::MidiBuffer midi;
+                for (int s = 0; s < hits; ++s)
+                {
+                    const int on = s * step;
+                    const int off = on + static_cast<int> (step * 0.82);
+                    const int vel = dry ? 100 : 78;
+                    if (on >= done && on < done + chunk)
+                        midi.addEvent (juce::MidiMessage::noteOn (1, 40, (juce::uint8) vel), on - done);
+                    if (off >= done && off < done + chunk)
+                        midi.addEvent (juce::MidiMessage::noteOff (1, 40), off - done);
+                }
+                proc.processBlock (buf, midi);
+                for (int c = 0; c < 2; ++c)
+                    out.copyFrom (c, done, buf, c, 0, chunk);
+                done += chunk;
+            }
+            return out;
+        };
+
+        auto gapRatio = [&] (const juce::AudioBuffer<float>& out)
+        {
+            const int step = static_cast<int> (sr * 60.0 / 140.0 / 4.0);
+            double worst = -120.0;
+            for (int s = 1; s < 7; ++s)
+            {
+                const int on = s * step;
+                const float attack = rms (out, on, static_cast<int> (0.016 * sr));
+                const float gap = rms (out, on - static_cast<int> (0.014 * sr), static_cast<int> (0.010 * sr));
+                const float db = 20.0f * std::log10 ((gap + 1.0e-9f) / (attack + 1.0e-9f));
+                worst = std::max (worst, static_cast<double> (db));
+            }
+            return worst;
+        };
+
+        const double dryGap = gapRatio (renderChugs (true));
+        const double distGap = gapRatio (renderChugs (false));
+        expect (dryGap < -12.0, "dry 140 BPM palm mutes leave a gap before the next chug, worst dB=" + juce::String (dryGap, 1));
+        expect (distGap < -6.0, "distorted 140 BPM chugs leave a gap before the next note, worst dB=" + juce::String (distGap, 1));
+    }
+
+    // Successive identical chugs should not be sample-identical.
+    {
+        proc.setCurrentProgram (5);
+        setParam (proc, chug::Param::diMode, 1.0f);
+        setParam (proc, chug::Param::palmMute, 0.8f);
+        setParam (proc, chug::Param::velMode, 0.0f);
+        setParam (proc, chug::Param::humanize, 0.0f);
+        proc.prepareToPlay (sr, 256);
+        auto first = render (proc, sr, 40, 100, 0.12, 0.14, true);
+        proc.prepareToPlay (sr, 256);
+        auto second = render (proc, sr, 40, 100, 0.12, 0.14, true);
+        double diff = 0.0;
+        const int n = std::min (first.getNumSamples(), second.getNumSamples());
+        for (int i = 0; i < n; ++i)
+            diff += std::abs (first.getSample (0, i) - second.getSample (0, i));
+        expect (diff > 0.02, "successive chugs vary slightly");
+    }
+
     // Note-off reaches silence.
     setParam (proc, chug::Param::palmMute, 0.0f);
     setParam (proc, chug::Param::tightness, 1.0f);

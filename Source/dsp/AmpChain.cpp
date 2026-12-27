@@ -47,6 +47,9 @@ void AmpChain::reset()
     dblWrite = 0;
     dblPhase = 0.0f;
     limGain = 1.0f;
+    gateEnv = 0.0f;
+    gatePeak = 0.0f;
+    gateGain = 1.0f;
     inPeak = outPeak = 0.0f;
     dcX = dcY = 0.0f;
 }
@@ -122,7 +125,8 @@ void AmpChain::process (float* left, float* right, int numSamples, const float* 
     const float width = clamp (params.doubleTrack, 0.0f, 1.0f);
     for (int i = 0; i < numSamples; ++i)
     {
-        float mono = processMono (monoIn[i]);
+        const float dry = monoIn[i];
+        float mono = processMono (dry);
 
         // DC block before the cabinet.
         const float dc = mono - dcX + 0.995f * dcY;
@@ -154,6 +158,33 @@ void AmpChain::process (float* left, float* right, int numSamples, const float* 
             const float side = processCab (delayed, 1);
             l = l * (1.0f - 0.15f * width) + side * (0.15f * width);
             r = r * (1.0f - 0.85f * width) + side * (0.85f * width);
+        }
+
+        // High gain holds a dying palm mute at full roar. Follow the dry string
+        // so the distorted chug decays with the mute and leaves a short gap.
+        if (! params.diMode)
+        {
+            const float dryAbs = std::abs (dry);
+            const float envCoeff = dryAbs > gateEnv ? 0.40f : 0.0035f;
+            gateEnv += envCoeff * (dryAbs - gateEnv);
+            if (gateEnv > gatePeak)
+                gatePeak = gateEnv;
+            else
+                gatePeak *= 0.9993f;
+            const float floor = 0.004f;
+            float want = 1.0f;
+            if (gatePeak > floor)
+            {
+                const float follow = clamp (gateEnv / gatePeak, 0.0f, 1.0f);
+                // Keep the pick attack open, then let the mute pull the roar down.
+                want = follow * follow;
+                if (gateEnv < floor)
+                    want = 0.0f;
+            }
+            const float gateCoeff = want > gateGain ? 0.50f : 0.020f;
+            gateGain += gateCoeff * (want - gateGain);
+            l *= gateGain;
+            r *= gateGain;
         }
 
         for (int b = 0; b < 7; ++b)

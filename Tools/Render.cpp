@@ -189,9 +189,60 @@ int main (int argc, char* argv[])
 
     renderRiff ("riff-modern-chug.wav", 1);
     renderRiff ("riff-distorted-chug.wav", 1);
+
+    auto renderChugPhrase = [&] (const juce::String& name, int preset, bool dry)
+    {
+        proc.setCurrentProgram (preset);
+        if (dry)
+        {
+            setParam (proc, chug::Param::diMode, 1.0f);
+            setParam (proc, chug::Param::palmMute, 0.82f);
+            setParam (proc, chug::Param::velMode, 0.0f);
+        }
+        setParam (proc, chug::Param::humanize, 0.0f);
+        proc.prepareToPlay (sr, 256);
+        const int root = chug::GuitarEngine::openMidi (
+            static_cast<chug::TuningId> (juce::roundToInt (proc.apvts.getRawParameterValue (chug::Param::tuning)->load())), 0);
+        const double bpm = 140.0;
+        const int bars = 2;
+        const int n = static_cast<int> (sr * 60.0 / bpm * 4.0 * bars);
+        juce::AudioBuffer<float> out (2, n);
+        out.clear();
+        const int block = 256;
+        const double step = sr * 60.0 / bpm / 4.0;
+        const int steps = 16 * bars;
+        int done = 0;
+        while (done < n)
+        {
+            const int chunk = std::min (block, n - done);
+            juce::AudioBuffer<float> buf (2, chunk);
+            juce::MidiBuffer midi;
+            for (int s = 0; s < steps; ++s)
+            {
+                const int on = static_cast<int> (std::llround (s * step));
+                const int off = static_cast<int> (std::llround ((s + 0.82) * step));
+                const int vel = dry ? 100 : ((s % 4 == 0) ? 118 : 78);
+                if (on >= done && on < done + chunk)
+                    midi.addEvent (juce::MidiMessage::noteOn (1, root, static_cast<juce::uint8> (vel)), on - done);
+                if (off >= done && off < done + chunk)
+                    midi.addEvent (juce::MidiMessage::noteOff (1, root), off - done);
+            }
+            proc.processBlock (buf, midi);
+            for (int c = 0; c < 2; ++c)
+                out.copyFrom (c, done, buf, c, 0, chunk);
+            done += chunk;
+        }
+        writeWav (outDir.getChildFile (name), out, sr);
+    };
+
+    renderChugPhrase ("chug-140-dry.wav", 5, true);
+    renderChugPhrase ("chug-140-distorted.wav", 1, false);
     renderRiff ("riff-thrash.wav", 0);
     renderRiff ("riff-deathcore.wav", 3);
     renderRiff ("riff-doom.wav", 4);
     renderRiff ("riff-dry-di.wav", 5);
+    renderRiff ("riff-djent.wav", 2);
+    renderRiff ("riff-chugginez-300.wav", 6);
+    renderRiff ("riff-chugginez-2820.wav", 7);
     return 0;
 }
